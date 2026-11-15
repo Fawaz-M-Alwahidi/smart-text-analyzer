@@ -275,11 +275,12 @@ def build_models(store: TextStore) -> Dict[str, object]:
     bigrams: Dict[str, Counter] = defaultdict(Counter)
     trigrams: Dict[Tuple[str, str], Counter] = defaultdict(Counter)
 
-    words = store.words
-    for i in range(len(words) - 1):
-        bigrams[words[i]][words[i + 1]] += 1
-    for i in range(len(words) - 2):
-        trigrams[(words[i], words[i + 1])][words[i + 2]] += 1
+    # Sentence boundaries must not create artificial transitions.
+    for words in store.sentence_words:
+        for i in range(len(words) - 1):
+            bigrams[words[i]][words[i + 1]] += 1
+        for i in range(len(words) - 2):
+            trigrams[(words[i], words[i + 1])][words[i + 2]] += 1
 
     # sentiment lexicons (simple)
     positive_words = {
@@ -335,7 +336,8 @@ def next_word_prediction(models: Dict[str, object], context: str, top_k: int = 5
     if len(tokens) >= 2:
         key = (tokens[-2], tokens[-1])
         counter = trigrams.get(key, Counter())
-        return counter.most_common(top_k)
+        if counter:
+            return counter.most_common(top_k)
 
     counter = bigrams.get(tokens[-1], Counter())
     return counter.most_common(top_k)
@@ -461,6 +463,41 @@ def sentiment_summary_all_sentences_queue(models: Dict[str, object], store: Text
     return pos_s, neg_s, neu_s
 
 
+class AnalyzerSession:
+    """Own text, derived indexes, and LIFO snapshots as one consistent state.
+
+    Replacement uses the existing normalized-text semantics, retaining sentence
+    boundaries as newlines. Undo restores the complete pre-edit TextStore.
+    """
+
+    def __init__(self, text: str) -> None:
+        self.store = preprocess_text(text)
+        self.models = build_models(self.store)
+        self.undo_stack: List[TextStore] = []
+
+    def replace(self, old: str, new: str) -> int:
+        parts = [replace_all_clean_text(sentence, old, new)
+                 for sentence in self.store.sentences]
+        count = sum(n for _, n in parts)
+        updated = "\n".join(text for text, _ in parts)
+        if not count or updated == "\n".join(self.store.sentences):
+            return 0
+        next_store = preprocess_text(updated)
+        next_models = build_models(next_store)
+        self.undo_stack.append(self.store)
+        self.store, self.models = next_store, next_models
+        return count
+
+    def undo(self) -> bool:
+        if not self.undo_stack:
+            return False
+        previous = self.undo_stack[-1]
+        models = build_models(previous)
+        self.undo_stack.pop()
+        self.store, self.models = previous, models
+        return True
+
+
 # -----------------------------
 # UI Helpers
 # -----------------------------
@@ -523,11 +560,8 @@ def main() -> None:
         return
 
     # Preprocess + build models
-    store = preprocess_text(raw_text)
-    models = build_models(store)
-
-    # STACK for undo: store previous clean_text versions
-    undo_stack: List[str] = []
+    session = AnalyzerSession(raw_text)
+    store, models = session.store, session.models
 
     print("\nText loaded and pre-processed successfully!")
 
@@ -590,10 +624,14 @@ def main() -> None:
             old = input("Replace which word? ").strip()
             new = input("Replace with what word? ").strip()
 
-            updated_text, num = replace_all_clean_text(store.clean_text, old, new)
+            replacements = [replace_all_clean_text(s, old, new) for s in store.sentences]
+            num = sum(count for _, count in replacements)
+            if all(updated == original for (updated, _), original
+                   in zip(replacements, store.sentences)):
+                num = 0
 
             if num == 0:
-                print(f"No occurrences of '{old}' found. No changes made.")
+                print("No matching change to apply. No changes made.")
                 pause_to_menu()
                 continue
 
@@ -601,12 +639,8 @@ def main() -> None:
             confirm = input("Confirm change? [y/n]: ").strip().lower()
 
             if confirm == "y":
-                # PUSH current state to STACK
-                undo_stack.append(store.clean_text)
-
-                # Apply change: rebuild store + models
-                store = preprocess_text(updated_text)
-                models = build_models(store)
+                session.replace(old, new)
+                store, models = session.store, session.models
 
                 print("Change confirmed and applied.")
             else:
@@ -704,13 +738,10 @@ def main() -> None:
 
         elif choice == "12":
             print("\n[Undo Last Modification - Stack]")
-            if not undo_stack:
+            if not session.undo():
                 print("Nothing to undo.")
             else:
-                # POP last state from STACK
-                previous_clean = undo_stack.pop()
-                store = preprocess_text(previous_clean)
-                models = build_models(store)
+                store, models = session.store, session.models
                 print("Undo applied successfully (restored previous text state).")
             pause_to_menu()
 

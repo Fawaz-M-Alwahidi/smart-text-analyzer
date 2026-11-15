@@ -1,0 +1,17 @@
+SMART TEXT ANALYZER | Data Structures Tour
+Input: I love data structures. I love data science. Data structures are great. Bad bugs are annoying.
+Counter | words=16, unique=10, top=[('data', 3), ('i', 2), ('love', 2)]
+Search | love data: [(1, 2), (2, 2)]
+Trie | prefix da: ['data']
+Bigram | data: [('structures', 2), ('science', 1)]
+Trigram | i love: [('data', 2)]
+Fallback | unseen data: [('structures', 2), ('science', 1)]
+Set | correction for dat: [('data', 3)]
+Queue | positive, negative, neutral: (3, 1, 0)
+Word cloud | top 3: [('data', 1.0), ('are', 0.6667), ('i', 0.6667)]
+Stack | replace data -> algorithms: 3
+After edit: i love algorithms structures i love algorithms science algorithms structures are great bad bugs are annoying
+Sentence count after edit: 4
+Stack | undo: True
+Original text restored: True
+Indexes restored: ['data']
