@@ -53,6 +53,11 @@ Indexes restored: ['data']
 Search coordinates are **1-based (sentence, word position)** in normalized sentences.
 Prediction values are observed counts, not confidence scores.
 
+For example, searching `go go` in `Go go go. GO home!` returns `(1, 1)` and
+`(1, 2)`: overlapping matches are included, and matching is case-insensitive.
+Searching `go go home` returns no matches because phrases cannot cross sentence
+boundaries. This behavior is covered by `test_search_positions_and_overlaps`.
+
 ## Features and data structures
 
 | Feature | Implementation | Concept |
